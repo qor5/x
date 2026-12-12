@@ -702,12 +702,29 @@ func (b *Builder) findUserByID(id string) (user interface{}, err error) {
 		First(m).
 		Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, ErrUserNotFound
-		}
-		return nil, err
+		return nil, userLookupErr(err)
 	}
 	return m, nil
+}
+
+// userLookupErr turns the error of a user lookup into ErrUserNotFound when no
+// user can match: either there is no such record, or the database refused the
+// value itself. The latter is client input that no stored row can hold, a
+// null character in a text value (SQLSTATE 22021) or a non-numeric value for
+// a numeric column (22P02). The SQLSTATE is read through the method that
+// pgx and lib/pq errors both have, so no driver is imported.
+func userLookupErr(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrUserNotFound
+	}
+	var se interface{ SQLState() string }
+	if errors.As(err, &se) {
+		switch se.SQLState() {
+		case "22021", "22P02":
+			return ErrUserNotFound
+		}
+	}
+	return err
 }
 
 // completeUserAuthCallback is for url "/auth/{provider}/callback"
@@ -876,7 +893,7 @@ func (b *Builder) newOAuthSessionClaims(ouser goth.User, userID string) UserClai
 func (b *Builder) authUserPass(account string, password string) (user interface{}, err error) {
 	user, err = b.userModel.(UserPasser).FindUser(b.db, b.newUserObject(), account)
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if userLookupErr(err) == ErrUserNotFound {
 			// spend the same time as a real password check to avoid
 			// leaking account existence through response timing
 			runDummyPasswordCompare(password)
@@ -1283,7 +1300,7 @@ func (b *Builder) sendResetPasswordLink(w http.ResponseWriter, r *http.Request) 
 
 	u, err := b.userModel.(UserPasser).FindUser(b.db, b.newUserObject(), account)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
+		if userLookupErr(err) == ErrUserNotFound {
 			http.Redirect(w, r, fmt.Sprintf("%s?a=%s", b.resetPasswordLinkSentPageURL, account), http.StatusFound)
 			return
 		}

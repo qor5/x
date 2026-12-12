@@ -216,3 +216,47 @@ func TestUserPassLoginGetLockedFlashes(t *testing.T) {
 		})
 	}
 }
+
+// sqlStateError stands in for a driver error such as *pgconn.PgError.
+type sqlStateError string
+
+func (e sqlStateError) Error() string    { return "SQLSTATE " + string(e) }
+func (e sqlStateError) SQLState() string { return string(e) }
+
+func TestUserLookupErr(t *testing.T) {
+	other := errors.New("db down")
+	for _, c := range []struct {
+		name   string
+		err    error
+		expect error
+	}{
+		{name: "record not found", err: gorm.ErrRecordNotFound, expect: ErrUserNotFound},
+		{name: "wrapped record not found", err: fmt.Errorf("find: %w", gorm.ErrRecordNotFound), expect: ErrUserNotFound},
+		{name: "null character in a text value", err: sqlStateError("22021"), expect: ErrUserNotFound},
+		{name: "non-numeric value for a numeric column", err: fmt.Errorf("find: %w", sqlStateError("22P02")), expect: ErrUserNotFound},
+		{name: "other SQLSTATE", err: sqlStateError("57014"), expect: sqlStateError("57014")},
+		{name: "other error", err: other, expect: other},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			if got := userLookupErr(c.err); got != c.expect {
+				t.Fatalf("userLookupErr(%v) = %v, want %v", c.err, got, c.expect)
+			}
+		})
+	}
+}
+
+type unstorableAccountUser struct {
+	ID uint
+	UserPass
+}
+
+func (*unstorableAccountUser) FindUser(_ *gorm.DB, _ interface{}, _ string) (interface{}, error) {
+	return nil, sqlStateError("22021")
+}
+
+func TestAuthUserPassUnstorableAccountIsNotFound(t *testing.T) {
+	b := New().Secret("test-secret").UserModel(&unstorableAccountUser{})
+	if _, err := b.authUserPass("a\x00", "pw"); err != ErrUserNotFound {
+		t.Fatalf("authUserPass() error = %v, want %v", err, ErrUserNotFound)
+	}
+}
