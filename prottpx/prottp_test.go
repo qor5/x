@@ -14,10 +14,10 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/qor5/x/v3/i18nx"
 	"github.com/qor5/x/v3/netx"
 	"github.com/qor5/x/v3/normalize"
 	testdatav1 "github.com/qor5/x/v3/prottpx/gen/testdata/v1"
-	"github.com/qor5/x/v3/i18nx"
 	"github.com/qor5/x/v3/statusx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
