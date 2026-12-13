@@ -11,6 +11,7 @@ import (
 	"github.com/qor5/go-bus/quex"
 	"github.com/qor5/go-que"
 	"github.com/qor5/go-que/pg"
+	"github.com/qor5/go-que/supervisor"
 	"github.com/qor5/x/v3/goquex"
 	"github.com/qor5/x/v3/gormx"
 	"github.com/stretchr/testify/require"
@@ -45,7 +46,7 @@ func (n *recordingNotifier) count() int {
 }
 
 // TestWorkerService_EndToEnd enqueues through WithTracing and performs through
-// a WorkerService started with quex.StartWorker and PerformWithTracing,
+// a WorkerService started with supervisor.StartWorker and PerformWithTracing,
 // against a real database: a job that succeeds is done and reports nothing,
 // a job that fails is reported to the notifier.
 func TestWorkerService_EndToEnd(t *testing.T) {
@@ -75,8 +76,8 @@ func TestWorkerService_EndToEnd(t *testing.T) {
 		return j.Done(ctx)
 	})
 
-	svc := goquex.NewWorkerService(func(ctx context.Context) (quex.WorkerController, error) {
-		return quex.StartWorker(ctx, que.WorkerOptions{
+	svc := goquex.NewWorkerService(func(ctx context.Context) (supervisor.WorkerController, error) {
+		return supervisor.StartWorker(ctx, que.WorkerOptions{
 			Queue:                     queue,
 			Mutex:                     rawQ.Mutex(),
 			Perform:                   perform,
@@ -118,3 +119,9 @@ func TestWorkerService_EndToEnd(t *testing.T) {
 	require.Equal(t, queue, notifier.ctxKVs[0]["goque.queue.name"])
 	require.Equal(t, "job_execution", notifier.ctxKVs[0]["goque.error.source"])
 }
+
+// Callers that still start workers through go-bus's quex keep compiling:
+// quex.WorkerController is an alias of supervisor.WorkerController.
+var _ = goquex.NewWorkerService(func(ctx context.Context) (quex.WorkerController, error) {
+	return quex.StartWorker(ctx, que.WorkerOptions{})
+})
