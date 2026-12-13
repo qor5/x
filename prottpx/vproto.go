@@ -11,6 +11,12 @@ import (
 
 // NewVProtoWriteErrorHook returns a prottpx.WriteErrorFunc hook that writes VProto-compatible error responses.
 // It translates statusx errors and writes them in VProto format for compatibility with frontend clients.
+//
+// Errors that are not statusx errors go to the next writer as they are, and the default
+// writer sends err.Error() to the client. To keep such messages on the server, chain
+// statusx.UnaryServerInterceptor via ChainUnaryInterceptor: it turns them into statusx
+// errors whose message is "unknown error". Errors raised before the interceptors run,
+// such as request decoding, are not covered by it and should be statusx errors themselves.
 func NewVProtoWriteErrorHook(ib *i18nx.I18N) hook.Hook[WriteErrorFunc] {
 	return func(next WriteErrorFunc) WriteErrorFunc {
 		return func(ctx context.Context, input *WriteErrorInput) (*WriteErrorOutput, error) {
