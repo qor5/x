@@ -2,8 +2,9 @@ database:
   dsn: ""
   debug: false
   tracing:
-    excludeQuery: false
-    excludeQueryVars: false
+    # SQL text and values carry customer data; turn these off only where that is acceptable (e.g. local).
+    excludeQuery: true
+    excludeQueryVars: true
     maxQueryLength: 0 # Maximum query length for tracing, 0 uses default (4096)
   maxIdleConns: 20
   # 0 = unlimited, same as database/sql's own default. Set a cap here only if

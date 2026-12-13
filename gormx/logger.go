@@ -1,23 +1,22 @@
 package gormx
 
 import (
+	"io"
 	"log"
-	"os"
 	"time"
 
 	"gorm.io/gorm/logger"
 )
 
-// newLogger is gorm's default logger (slow queries over 200ms and failed queries,
-// to stdout) except that query values are left out unless Debug is on.
-// Without it gorm falls back to logger.Default, which prints every value, so
-// TracingConfig.ExcludeQuery/ExcludeQueryVars kept SQL values out of traces but not
-// out of the logs. Values often hold personal data and credentials.
-func newLogger(conf *DatabaseConfig) logger.Interface {
-	return logger.New(log.New(os.Stdout, "\r\n", log.LstdFlags), logger.Config{
+// newLogger replaces gorm's logger.Default, which prints slow and failed queries
+// with every value inline. It logs nothing unless conf.Debug turns on db.Debug(),
+// and even then leaves values out while Tracing.ExcludeQueryVars is set, so the
+// tracing settings also decide what reaches the logs.
+func newLogger(conf *DatabaseConfig, w io.Writer) logger.Interface {
+	return logger.New(log.New(w, "\r\n", log.LstdFlags), logger.Config{
 		SlowThreshold:        200 * time.Millisecond,
-		LogLevel:             logger.Warn,
+		LogLevel:             logger.Silent,
 		Colorful:             true,
-		ParameterizedQueries: !conf.Debug,
+		ParameterizedQueries: conf.Tracing.ExcludeQueryVars,
 	})
 }
