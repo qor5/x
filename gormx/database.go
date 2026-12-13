@@ -192,10 +192,6 @@ func Open(ctx context.Context, conf *DatabaseConfig, opts ...gorm.Option) (*gorm
 		return nil, nil, errors.Wrap(err, "failed to setup database tracing plugin")
 	}
 
-	if conf.Debug {
-		db = db.Debug()
-	}
-
 	sqlDB, err := db.DB()
 	if err != nil {
 		return nil, nil, errors.Wrap(err, "failed to get database connection")

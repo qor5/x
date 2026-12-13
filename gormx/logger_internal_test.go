@@ -8,12 +8,13 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"gorm.io/gorm/logger"
 )
 
 const loggerInternalSQL = `SELECT * FROM "credentials" WHERE credential_key = 'secret@example.com'`
 
-func traceFailedQuery(l logger.Interface) {
+func traceFailedQuery(l interface {
+	Trace(context.Context, time.Time, func() (string, int64), error)
+}) {
 	l.Trace(context.Background(), time.Now().Add(-time.Second), func() (string, int64) {
 		return loggerInternalSQL, 0
 	}, errors.New("boom"))
@@ -27,8 +28,9 @@ func TestNewLogger_SilentByDefault(t *testing.T) {
 
 func TestNewLogger_DebugLogsSQL(t *testing.T) {
 	var buf bytes.Buffer
-	l := newLogger(DefaultDatabaseConfig(), &buf).LogMode(logger.Info) // what db.Debug() does
-	traceFailedQuery(l)
+	conf := DefaultDatabaseConfig()
+	conf.Debug = true
+	traceFailedQuery(newLogger(conf, &buf))
 	assert.Contains(t, buf.String(), "credential_key")
 }
 
