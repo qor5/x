@@ -833,6 +833,41 @@ func TestServeMux_WithNormalizeInterceptor(t *testing.T) {
 	})
 }
 
+// With x-ensure-connect-error set, every kind of error a service can return
+// comes back as a connect error with its own code, never an empty 200.
+func TestVProtoWriteErrorHook_EnsureConnectError(t *testing.T) {
+	ib, err := i18nx.New()
+	require.NoError(t, err)
+	hdr := NewHandler(WithWriteErrorHook(NewVProtoWriteErrorHook(ib)))
+	testdatav1.RegisterEchoServiceServer(hdr, &echoServer{})
+
+	tests := []struct {
+		name      string
+		errorType testdatav1.ErrorType
+		status    int
+		code      string
+	}{
+		{"statusx error", testdatav1.ErrorType_ERROR_TYPE_STATUSX, http.StatusBadRequest, "invalid_argument"},
+		{"connect error", testdatav1.ErrorType_ERROR_TYPE_CONNECT, http.StatusBadRequest, "invalid_argument"},
+		{"grpc status error", testdatav1.ErrorType_ERROR_TYPE_GRPC_STATUS, http.StatusBadRequest, "invalid_argument"},
+		{"plain error", testdatav1.ErrorType(99), http.StatusInternalServerError, "unknown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := JSONMarshalOptions.Marshal(&testdatav1.EchoWithErrorRequest{Message: "x", ErrorType: tt.errorType})
+			require.NoError(t, err)
+			httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/EchoWithError", bytes.NewReader(body))
+			httpReq.Header.Set(HeaderContentType, JSONContentType)
+			httpReq.Header.Set(statusx.HeaderEnsureConnectError, "true")
+			rec := httptest.NewRecorder()
+			hdr.ServeHTTP(rec, httpReq)
+
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Contains(t, rec.Body.String(), `"code":"`+tt.code+`"`)
+		})
+	}
+}
+
 func TestHandler_WithWriteErrorHook(t *testing.T) {
 	var hookCalled bool
 	var capturedErr error
