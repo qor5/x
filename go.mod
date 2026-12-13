@@ -215,11 +215,12 @@ require (
 )
 
 // v2.0.x of go-sqlite3 were tagged by accident (in 2020, bundling SQLite
-// 3.31.1) and are retracted, yet a requirement on one, from
-// github.com/qor5/go-bus and github.com/qor5/kx (which depend on this module
-// in turn), still selects it over v1.14.x. The exclude keeps go mod tidy here
-// at v1.14.x. It has no effect on dependents: they get v1.14.x unless another
-// module in their own graph still requires v2.0.x.
+// 3.31.1) and are retracted, yet the requirement on v2.0.3 from
+// github.com/qor5/go-bus v0.1.2 and github.com/qor5/kx still selects it over
+// v1.14.x. The exclude keeps go mod tidy here at v1.14.x. It has no effect on
+// dependents: they get v1.14.x unless another module in their own graph still
+// requires v2.0.x. Temporary: drop it once go-bus and kx are bumped to
+// versions that no longer require v2.0.x.
 exclude (
 	github.com/mattn/go-sqlite3 v2.0.0+incompatible
 	github.com/mattn/go-sqlite3 v2.0.1+incompatible
