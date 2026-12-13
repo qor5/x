@@ -709,10 +709,11 @@ func (b *Builder) findUserByID(id string) (user interface{}, err error) {
 
 // userLookupErr turns the error of a user lookup into ErrUserNotFound when no
 // user can match: either there is no such record, or the database refused the
-// value itself. The latter is client input that no stored row can hold, a
-// null character in a text value (SQLSTATE 22021) or a non-numeric value for
-// a numeric column (22P02). The SQLSTATE is read through the method that
-// pgx and lib/pq errors both have, so no driver is imported.
+// value itself. The latter is client input that no stored row can hold: a
+// null character or invalid UTF-8 in a text value (SQLSTATE 22021), a
+// non-numeric value for a numeric column (22P02) or a number out of its range
+// (22003). The SQLSTATE is read through the method that pgx and lib/pq errors
+// both have, so no driver is imported.
 func userLookupErr(err error) error {
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return ErrUserNotFound
@@ -720,7 +721,7 @@ func userLookupErr(err error) error {
 	var se interface{ SQLState() string }
 	if errors.As(err, &se) {
 		switch se.SQLState() {
-		case "22021", "22P02":
+		case "22021", "22P02", "22003":
 			return ErrUserNotFound
 		}
 	}

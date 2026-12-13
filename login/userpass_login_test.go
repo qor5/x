@@ -234,6 +234,7 @@ func TestUserLookupErr(t *testing.T) {
 		{name: "wrapped record not found", err: fmt.Errorf("find: %w", gorm.ErrRecordNotFound), expect: ErrUserNotFound},
 		{name: "null character in a text value", err: sqlStateError("22021"), expect: ErrUserNotFound},
 		{name: "non-numeric value for a numeric column", err: fmt.Errorf("find: %w", sqlStateError("22P02")), expect: ErrUserNotFound},
+		{name: "number out of range for a numeric column", err: sqlStateError("22003"), expect: ErrUserNotFound},
 		{name: "other SQLSTATE", err: sqlStateError("57014"), expect: sqlStateError("57014")},
 		{name: "other error", err: other, expect: other},
 	} {
