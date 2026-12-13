@@ -17,6 +17,7 @@ import (
 	"github.com/qor5/x/v3/netx"
 	"github.com/qor5/x/v3/normalize"
 	testdatav1 "github.com/qor5/x/v3/prottpx/gen/testdata/v1"
+	"github.com/qor5/x/v3/i18nx"
 	"github.com/qor5/x/v3/statusx"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -1294,6 +1295,22 @@ func TestServeMux_BodyOverMaxBytes(t *testing.T) {
 			assert.NotContains(t, rec.Body.String(), "http: request body too large")
 		})
 	}
+
+	// A client that asks for connect errors gets the 413 too, not an empty 200.
+	t.Run("with the vproto hook and connect errors asked for", func(t *testing.T) {
+		ib, err := i18nx.New()
+		require.NoError(t, err)
+		vhdr := NewHandler(WithWriteErrorHook(NewVProtoWriteErrorHook(ib)))
+		testdatav1.RegisterEchoServiceServer(vhdr, &echoServer{})
+		httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo",
+			strings.NewReader(`{"message":"`+strings.Repeat("a", 4096)+`"}`))
+		httpReq.Header.Set(HeaderContentType, JSONContentType)
+		httpReq.Header.Set(statusx.HeaderEnsureConnectError, "true")
+		rec := httptest.NewRecorder()
+		http.MaxBytesHandler(vhdr, 1024).ServeHTTP(rec, httpReq)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		assert.Contains(t, rec.Body.String(), "resource_exhausted")
+	})
 
 	t.Run("under the limit", func(t *testing.T) {
 		body, err := proto.Marshal(&testdatav1.EchoRequest{Message: "hi"})

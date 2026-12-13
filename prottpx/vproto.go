@@ -21,8 +21,11 @@ func NewVProtoWriteErrorHook(ib *i18nx.I18N) hook.Hook[WriteErrorFunc] {
 
 			// If x-ensure-connect-error header is set, use connect error writer
 			if statusx.EnsureConnectError(ctx) {
-				written := statusx.WriteConnectErrorOnly(input.ConnectErrorWriter, input.W, input.R, err)
-				return &WriteErrorOutput{Written: written}, nil
+				if statusx.WriteConnectErrorOnly(input.ConnectErrorWriter, input.W, input.R, err) {
+					return &WriteErrorOutput{Written: true}, nil
+				}
+				// Not a status or connect error: without this the response would be an empty 200.
+				return next(ctx, input)
 			}
 
 			// For non-StatusError types, delegate to the default handler
