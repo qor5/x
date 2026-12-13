@@ -1269,3 +1269,39 @@ func TestHandler_ClientTimeout(t *testing.T) {
 		t.Fatal("HTTP request did not complete within timeout")
 	}
 }
+
+// A body cut off by http.MaxBytesHandler is the client's mistake: 413, with a
+// message that does not echo the reader's error.
+func TestServeMux_BodyOverMaxBytes(t *testing.T) {
+	hdr := NewHandler()
+	testdatav1.RegisterEchoServiceServer(hdr, &echoServer{})
+	h := http.MaxBytesHandler(hdr, 1024)
+
+	for _, contentType := range []string{JSONContentType, ProtoContentType} {
+		t.Run(contentType, func(t *testing.T) {
+			body, err := proto.Marshal(&testdatav1.EchoRequest{Message: strings.Repeat("a", 4096)})
+			require.NoError(t, err)
+			if contentType == JSONContentType {
+				body = []byte(`{"message":"` + strings.Repeat("a", 4096) + `"}`)
+			}
+			httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo", bytes.NewReader(body))
+			httpReq.Header.Set(HeaderContentType, contentType)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httpReq)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+			assert.Equal(t, JSONContentType, rec.Header().Get(HeaderContentType))
+			assert.NotContains(t, rec.Body.String(), "http: request body too large")
+		})
+	}
+
+	t.Run("under the limit", func(t *testing.T) {
+		body, err := proto.Marshal(&testdatav1.EchoRequest{Message: "hi"})
+		require.NoError(t, err)
+		httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo", bytes.NewReader(body))
+		httpReq.Header.Set(HeaderContentType, ProtoContentType)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httpReq)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
+}
