@@ -150,6 +150,7 @@ func Open(ctx context.Context, conf *DatabaseConfig, opts ...gorm.Option) (*gorm
 		dialector,
 		append([]gorm.Option{
 			&gorm.Config{
+				Logger: newLogger(conf),
 				// We don't want to use any foreign key constraint.
 				DisableForeignKeyConstraintWhenMigrating: true,
 				// CreateBatchSize is set to DefaultCreateBatchSize to improve performance by reducing the number of round trips to the database.
