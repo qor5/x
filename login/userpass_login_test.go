@@ -260,3 +260,99 @@ func TestAuthUserPassUnstorableAccountIsNotFound(t *testing.T) {
 		t.Fatalf("authUserPass() error = %v, want %v", err, ErrUserNotFound)
 	}
 }
+
+func newLockTestDB(t *testing.T, accounts ...string) *gorm.DB {
+	t.Helper()
+	db, err := gorm.Open(sqlite.Open("file::memory:"), &gorm.Config{Logger: logger.Discard})
+	if err != nil {
+		t.Fatal(err)
+	}
+	// each connection to :memory: is a separate database
+	if sqlDB, err := db.DB(); err == nil {
+		sqlDB.SetMaxOpenConns(1)
+	}
+	if err := db.AutoMigrate(&lockTestUser{}); err != nil {
+		t.Fatal(err)
+	}
+	for _, a := range accounts {
+		u := &lockTestUser{UserPass: UserPass{Account: a, Password: "right"}}
+		u.EncryptPassword()
+		if err := db.Create(u).Error; err != nil {
+			t.Fatal(err)
+		}
+	}
+	return db
+}
+
+// assertRedirectQuery checks that the redirect is a valid header value and that
+// its query decodes back to want.
+func assertRedirectQuery(t *testing.T, w *httptest.ResponseRecorder, path string, want map[string]string) {
+	t.Helper()
+	loc := w.Header().Get("Location")
+	if w.Code != http.StatusFound {
+		t.Fatalf("status = %d, want %d (Location %q)", w.Code, http.StatusFound, loc)
+	}
+	for _, c := range loc {
+		if c < 0x20 || c == 0x7f {
+			t.Fatalf("Location %q has a control character", loc)
+		}
+	}
+	u, err := url.Parse(loc)
+	if err != nil {
+		t.Fatalf("Location %q: %v", loc, err)
+	}
+	if u.Path != path {
+		t.Fatalf("Location path = %q, want %q", u.Path, path)
+	}
+	for k, v := range want {
+		if got := u.Query().Get(k); got != v {
+			t.Fatalf("Location %q: %s = %q, want %q", loc, k, got, v)
+		}
+	}
+}
+
+func postForm(target string, form url.Values) *http.Request {
+	r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	return r
+}
+
+// The account typed on the forgot-password form goes back into the redirect
+// URL; it must be encoded, whether or not the account exists.
+func TestSendResetPasswordLinkEncodesAccount(t *testing.T) {
+	t.Run("unstorable account", func(t *testing.T) {
+		b := New().Secret("test-secret").UserModel(&unstorableAccountUser{})
+		w := httptest.NewRecorder()
+		b.sendResetPasswordLink(w, postForm("/auth/send-reset-password-link", url.Values{"account": {"a\x00"}}))
+		assertRedirectQuery(t, w, b.resetPasswordLinkSentPageURL, map[string]string{"a": "a\x00"})
+	})
+	for _, exists := range []bool{false, true} {
+		t.Run(fmt.Sprintf("account exists=%v", exists), func(t *testing.T) {
+			account := "foo+bar@example.com&x=1"
+			var accounts []string
+			if exists {
+				accounts = append(accounts, account)
+			}
+			b := New().Secret("test-secret").DB(newLockTestDB(t, accounts...)).UserModel(&lockTestUser{})
+			w := httptest.NewRecorder()
+			b.sendResetPasswordLink(w, postForm("/auth/send-reset-password-link", url.Values{"account": {account}}))
+			assertRedirectQuery(t, w, b.resetPasswordLinkSentPageURL, map[string]string{"a": account})
+		})
+	}
+}
+
+// The user id and token posted to reset-password go back into the redirect URL
+// when the reset fails; they must be encoded.
+func TestDoResetPasswordEncodesFailRedirect(t *testing.T) {
+	for _, target := range []string{"/auth/do-reset-password", "/auth/do-reset-password?totp=1"} {
+		t.Run(target, func(t *testing.T) {
+			b := New().Secret("test-secret").DB(newLockTestDB(t)).UserModel(&lockTestUser{})
+			w := httptest.NewRecorder()
+			b.doResetPassword(w, postForm(target, url.Values{
+				"user_id": {"a\x00"}, "token": {"t&x=1"},
+				"password": {"pw"}, "confirm_password": {"pw"},
+			}))
+			assertRedirectQuery(t, w, b.resetPasswordPageURL, map[string]string{"id": "a\x00", "token": "t&x=1"})
+		})
+	}
+}

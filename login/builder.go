@@ -1301,7 +1301,7 @@ func (b *Builder) sendResetPasswordLink(w http.ResponseWriter, r *http.Request) 
 	u, err := b.userModel.(UserPasser).FindUser(b.db, b.newUserObject(), account)
 	if err != nil {
 		if userLookupErr(err) == ErrUserNotFound {
-			http.Redirect(w, r, fmt.Sprintf("%s?a=%s", b.resetPasswordLinkSentPageURL, account), http.StatusFound)
+			http.Redirect(w, r, MustSetQuery(b.resetPasswordLinkSentPageURL, "a", account), http.StatusFound)
 			return
 		}
 		panic(err)
@@ -1371,7 +1371,7 @@ func (b *Builder) sendResetPasswordLink(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	http.Redirect(w, r, fmt.Sprintf("%s?a=%s", b.resetPasswordLinkSentPageURL, account), http.StatusFound)
+	http.Redirect(w, r, MustSetQuery(b.resetPasswordLinkSentPageURL, "a", account), http.StatusFound)
 	return
 }
 
@@ -1386,7 +1386,7 @@ func (b *Builder) doResetPassword(w http.ResponseWriter, r *http.Request) {
 	passcode := r.FormValue("otp")
 	doTOTP := r.URL.Query().Get("totp") == "1"
 
-	failRedirectURL := fmt.Sprintf("%s?id=%s&token=%s", b.resetPasswordPageURL, userID, token)
+	failRedirectURL := MustSetQuery(b.resetPasswordPageURL, "id", userID, "token", token)
 	if doTOTP {
 		failRedirectURL = MustSetQuery(failRedirectURL, "totp", "1")
 	}
