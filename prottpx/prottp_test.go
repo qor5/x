@@ -424,14 +424,36 @@ func TestServeMux_InvalidRequestBody(t *testing.T) {
 			rec := httptest.NewRecorder()
 			hdr.ServeHTTP(rec, httpReq)
 
-			// Should return error for invalid body
-			assert.Equal(t, http.StatusInternalServerError, rec.Code)
-
-			// Print response body for debugging
+			// A body that doesn't parse is the client's mistake: 400, and the
+			// parser's error stays on the server.
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
 			respBody := rec.Body.String()
-			t.Logf("Invalid request body error response: %s", respBody)
+			assert.Contains(t, respBody, `"code":"invalid_argument"`)
+			assert.Contains(t, respBody, "invalid request body")
+			assert.NotContains(t, respBody, "unmarshal")
 		})
 	}
+}
+
+// failingReader fails mid-body the way a dropped connection does.
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("connection reset by peer 10.0.0.7:5432")
+}
+
+func TestServeMux_BodyReadErrorNotEchoed(t *testing.T) {
+	hdr := NewHandler()
+	testdatav1.RegisterEchoServiceServer(hdr, &echoServer{})
+
+	httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo", failingReader{})
+	httpReq.Header.Set(HeaderContentType, JSONContentType)
+	rec := httptest.NewRecorder()
+	hdr.ServeHTTP(rec, httpReq)
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "failed to read request body")
+	assert.NotContains(t, rec.Body.String(), "10.0.0.7", "the reader's error stays on the server")
 }
 
 func TestServeMux_EmptyRequestBody(t *testing.T) {

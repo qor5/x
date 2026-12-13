@@ -18,6 +18,7 @@ import (
 	"github.com/qor5/x/v3/normalize"
 	"github.com/qor5/x/v3/statusx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -194,16 +195,19 @@ func (m *Handler) handleMethod(service any, method grpc.MethodDesc) http.Handler
 				if errors.As(err, &tooLarge) {
 					return bodyTooLargeError{limit: tooLarge.Limit}
 				}
-				return errors.Wrap(err, "failed to read request body")
+				// Decoding runs before the interceptors, so nothing else turns these
+				// into status errors: the cause stays on the server, the client gets
+				// only the status message.
+				return statusx.WrapCode(err, codes.Internal, "failed to read request body").Err()
 			}
 			if contentTypeJSON {
 				if err := JSONUnmarshalOptions.Unmarshal(body, msg.(proto.Message)); err != nil {
-					return errors.Wrap(err, "failed to unmarshal request body via json")
+					return statusx.WrapCode(errors.Wrap(err, "via json"), codes.InvalidArgument, "invalid request body").Err()
 				}
 				return nil
 			}
 			if err := proto.Unmarshal(body, msg.(proto.Message)); err != nil {
-				return errors.Wrap(err, "failed to unmarshal request body via proto")
+				return statusx.WrapCode(errors.Wrap(err, "via proto"), codes.InvalidArgument, "invalid request body").Err()
 			}
 			return nil
 		}
