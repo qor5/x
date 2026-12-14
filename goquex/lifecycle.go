@@ -4,16 +4,16 @@ import (
 	"context"
 
 	"github.com/pkg/errors"
-	"github.com/qor5/go-bus/quex"
+	"github.com/qor5/go-que/supervisor"
 )
 
 type WorkerService struct {
-	quex.WorkerController
-	startFunc func(ctx context.Context) (quex.WorkerController, error)
+	supervisor.WorkerController
+	startFunc func(ctx context.Context) (supervisor.WorkerController, error)
 	name      string
 }
 
-func NewWorkerService(startFunc func(ctx context.Context) (quex.WorkerController, error)) *WorkerService {
+func NewWorkerService(startFunc func(ctx context.Context) (supervisor.WorkerController, error)) *WorkerService {
 	return &WorkerService{
 		startFunc: startFunc,
 	}

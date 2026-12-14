@@ -3,9 +3,9 @@ package gormx
 import (
 	"cmp"
 	"context"
-	"fmt"
 	"log/slog"
 	"net/netip"
+	"net/url"
 	"time"
 
 	"github.com/moby/moby/api/types/container"
@@ -134,8 +134,15 @@ func OpenContainer(ctx context.Context, conf *ContainerConfig) (_ *Container, xe
 	if err != nil {
 		return nil, errors.Wrap(err, "fail to get test container endpoint")
 	}
+	dsn := &url.URL{
+		Scheme:   "postgres",
+		User:     url.UserPassword(conf.Username, conf.Password),
+		Host:     endpoint,
+		Path:     "/" + conf.DatabaseName,
+		RawQuery: "sslmode=disable",
+	}
 	return &Container{
 		Container: container,
-		DSN:       fmt.Sprintf("postgres://%s:%s@%s/%s?sslmode=disable", conf.Username, conf.Password, endpoint, conf.DatabaseName),
+		DSN:       dsn.String(),
 	}, nil
 }
