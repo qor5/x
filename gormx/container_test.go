@@ -36,3 +36,26 @@ func TestOpenContainer_Args(t *testing.T) {
 	require.NoError(t, db.Raw("SHOW fsync").Scan(&fsync).Error)
 	require.Equal(t, "off", fsync, "Args must append to the default arguments, not replace them")
 }
+
+// TestOpenContainer_DSNEscapesCredentials checks that the DSN works when the
+// password contains characters that are special in a URL. pgx parses the
+// userinfo up to the first "@", so an unescaped one cuts the password short.
+func TestOpenContainer_DSNEscapesCredentials(t *testing.T) {
+	ctx := context.Background()
+
+	conf := gormx.DefaultContainerConfig()
+	conf.Password = "p@ss/w:rd?#"
+
+	container, err := gormx.OpenContainer(ctx, conf)
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = container.Terminate(context.WithoutCancel(ctx))
+	})
+
+	db, err := gorm.Open(postgres.Open(container.DSN), &gorm.Config{})
+	require.NoError(t, err)
+
+	var one int
+	require.NoError(t, db.Raw("SELECT 1").Scan(&one).Error)
+	require.Equal(t, 1, one)
+}
