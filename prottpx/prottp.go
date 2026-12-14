@@ -18,6 +18,7 @@ import (
 	"github.com/qor5/x/v3/normalize"
 	"github.com/qor5/x/v3/statusx"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/encoding/protojson"
 	"google.golang.org/protobuf/proto"
 )
@@ -80,13 +81,13 @@ var _ grpc.ServiceRegistrar = (*Handler)(nil)
 // Handler is an HTTP handler that wraps gRPC unary services.
 // It implements grpc.ServiceRegistrar for compatibility with generated gRPC code.
 type Handler struct {
-	mux               *http.ServeMux
-	normalizeHandler  http.Handler
-	registered        map[string]bool
-	interceptors      []grpc.UnaryServerInterceptor
-	connectErrWriter  *connect.ErrorWriter
-	writeErrorHook    hook.Hook[WriteErrorFunc]
-	writeResponseHook hook.Hook[WriteResponseFunc]
+	mux                *http.ServeMux
+	normalizeHandler   http.Handler
+	registered         map[string]bool
+	interceptors       []grpc.UnaryServerInterceptor
+	connectErrWriter   *connect.ErrorWriter
+	writeErrorHook     hook.Hook[WriteErrorFunc]
+	writeResponseHook  hook.Hook[WriteResponseFunc]
 	defaultContentType string // default content type for requests when Content-Type header is not specified
 }
 
@@ -190,16 +191,23 @@ func (m *Handler) handleMethod(service any, method grpc.MethodDesc) http.Handler
 		dec := func(msg any) error {
 			body, err := io.ReadAll(r.Body)
 			if err != nil {
-				return errors.Wrap(err, "failed to read request body")
+				var tooLarge *http.MaxBytesError
+				if errors.As(err, &tooLarge) {
+					return bodyTooLargeError{limit: tooLarge.Limit}
+				}
+				// Decoding runs before the interceptors, so nothing else turns these
+				// into status errors: the cause stays on the server, the client gets
+				// only the status message.
+				return statusx.WrapCode(err, codes.Internal, "failed to read request body").Err()
 			}
 			if contentTypeJSON {
 				if err := JSONUnmarshalOptions.Unmarshal(body, msg.(proto.Message)); err != nil {
-					return errors.Wrap(err, "failed to unmarshal request body via json")
+					return statusx.WrapCode(errors.Wrap(err, "via json"), codes.InvalidArgument, "invalid request body").Err()
 				}
 				return nil
 			}
 			if err := proto.Unmarshal(body, msg.(proto.Message)); err != nil {
-				return errors.Wrap(err, "failed to unmarshal request body via proto")
+				return statusx.WrapCode(errors.Wrap(err, "via proto"), codes.InvalidArgument, "invalid request body").Err()
 			}
 			return nil
 		}
@@ -216,6 +224,24 @@ func (m *Handler) handleMethod(service any, method grpc.MethodDesc) http.Handler
 			panic(writeErr)
 		}
 	})
+}
+
+// bodyTooLargeError is a request body cut off by http.MaxBytesHandler. It is
+// the client's mistake, so it answers 413 rather than the 500 an unexpected read
+// error gets, and it does not echo the reader's error.
+type bodyTooLargeError struct{ limit int64 }
+
+func (e bodyTooLargeError) Error() string {
+	return fmt.Sprintf("request body larger than %d bytes", e.limit)
+}
+
+func (e bodyTooLargeError) WriteError(_ context.Context, input *WriteErrorInput) (*WriteErrorOutput, error) {
+	input.W.Header().Set(HeaderContentType, JSONContentType)
+	input.W.WriteHeader(http.StatusRequestEntityTooLarge)
+	if _, err := fmt.Fprintf(input.W, `{"code":%q,"message":%q}`, connect.CodeResourceExhausted.String(), e.Error()); err != nil {
+		return nil, errors.Wrap(err, "failed to write response")
+	}
+	return &WriteErrorOutput{Written: true}, nil
 }
 
 func defaultWriteError(ctx context.Context, input *WriteErrorInput) (*WriteErrorOutput, error) {
