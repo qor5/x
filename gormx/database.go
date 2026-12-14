@@ -24,6 +24,7 @@ import (
 	"github.com/theplant/inject/lifecycle"
 	"gorm.io/driver/postgres"
 	"gorm.io/gorm"
+	gormlogger "gorm.io/gorm/logger"
 
 	_ "embed"
 )
@@ -150,6 +151,7 @@ func Open(ctx context.Context, conf *DatabaseConfig, opts ...gorm.Option) (*gorm
 		dialector,
 		append([]gorm.Option{
 			&gorm.Config{
+				Logger: newLogger(conf, gormlogger.Default),
 				// We don't want to use any foreign key constraint.
 				DisableForeignKeyConstraintWhenMigrating: true,
 				// CreateBatchSize is set to DefaultCreateBatchSize to improve performance by reducing the number of round trips to the database.
@@ -188,10 +190,6 @@ func Open(ctx context.Context, conf *DatabaseConfig, opts ...gorm.Option) (*gorm
 
 	if err := db.Use(NewTracingPlugin(&conf.Tracing)); err != nil {
 		return nil, nil, errors.Wrap(err, "failed to setup database tracing plugin")
-	}
-
-	if conf.Debug {
-		db = db.Debug()
 	}
 
 	sqlDB, err := db.DB()
