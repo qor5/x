@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"connectrpc.com/connect"
+	"github.com/qor5/x/v3/i18nx"
 	"github.com/qor5/x/v3/netx"
 	"github.com/qor5/x/v3/normalize"
 	testdatav1 "github.com/qor5/x/v3/prottpx/gen/testdata/v1"
@@ -423,14 +424,36 @@ func TestServeMux_InvalidRequestBody(t *testing.T) {
 			rec := httptest.NewRecorder()
 			hdr.ServeHTTP(rec, httpReq)
 
-			// Should return error for invalid body
-			assert.Equal(t, http.StatusInternalServerError, rec.Code)
-
-			// Print response body for debugging
+			// A body that doesn't parse is the client's mistake: 400, and the
+			// parser's error stays on the server.
+			assert.Equal(t, http.StatusBadRequest, rec.Code)
 			respBody := rec.Body.String()
-			t.Logf("Invalid request body error response: %s", respBody)
+			assert.Contains(t, respBody, `"code":"invalid_argument"`)
+			assert.Contains(t, respBody, "invalid request body")
+			assert.NotContains(t, respBody, "unmarshal")
 		})
 	}
+}
+
+// failingReader fails mid-body the way a dropped connection does.
+type failingReader struct{}
+
+func (failingReader) Read([]byte) (int, error) {
+	return 0, errors.New("connection reset by peer 10.0.0.7:5432")
+}
+
+func TestServeMux_BodyReadErrorNotEchoed(t *testing.T) {
+	hdr := NewHandler()
+	testdatav1.RegisterEchoServiceServer(hdr, &echoServer{})
+
+	httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo", failingReader{})
+	httpReq.Header.Set(HeaderContentType, JSONContentType)
+	rec := httptest.NewRecorder()
+	hdr.ServeHTTP(rec, httpReq)
+
+	assert.Equal(t, http.StatusInternalServerError, rec.Code)
+	assert.Contains(t, rec.Body.String(), "failed to read request body")
+	assert.NotContains(t, rec.Body.String(), "10.0.0.7", "the reader's error stays on the server")
 }
 
 func TestServeMux_EmptyRequestBody(t *testing.T) {
@@ -808,6 +831,41 @@ func TestServeMux_WithNormalizeInterceptor(t *testing.T) {
 		// Header set via metadata.FromIncomingContext should be present
 		assert.Equal(t, "request-meta-value", rec.Header().Get("X-Request-Header-FromMetadata"))
 	})
+}
+
+// With x-ensure-connect-error set, every kind of error a service can return
+// comes back as a connect error with its own code, never an empty 200.
+func TestVProtoWriteErrorHook_EnsureConnectError(t *testing.T) {
+	ib, err := i18nx.New()
+	require.NoError(t, err)
+	hdr := NewHandler(WithWriteErrorHook(NewVProtoWriteErrorHook(ib)))
+	testdatav1.RegisterEchoServiceServer(hdr, &echoServer{})
+
+	tests := []struct {
+		name      string
+		errorType testdatav1.ErrorType
+		status    int
+		code      string
+	}{
+		{"statusx error", testdatav1.ErrorType_ERROR_TYPE_STATUSX, http.StatusBadRequest, "invalid_argument"},
+		{"connect error", testdatav1.ErrorType_ERROR_TYPE_CONNECT, http.StatusBadRequest, "invalid_argument"},
+		{"grpc status error", testdatav1.ErrorType_ERROR_TYPE_GRPC_STATUS, http.StatusBadRequest, "invalid_argument"},
+		{"plain error", testdatav1.ErrorType(99), http.StatusInternalServerError, "unknown"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body, err := JSONMarshalOptions.Marshal(&testdatav1.EchoWithErrorRequest{Message: "x", ErrorType: tt.errorType})
+			require.NoError(t, err)
+			httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/EchoWithError", bytes.NewReader(body))
+			httpReq.Header.Set(HeaderContentType, JSONContentType)
+			httpReq.Header.Set(statusx.HeaderEnsureConnectError, "true")
+			rec := httptest.NewRecorder()
+			hdr.ServeHTTP(rec, httpReq)
+
+			assert.Equal(t, tt.status, rec.Code)
+			assert.Contains(t, rec.Body.String(), `"code":"`+tt.code+`"`)
+		})
+	}
 }
 
 func TestHandler_WithWriteErrorHook(t *testing.T) {
@@ -1268,4 +1326,56 @@ func TestHandler_ClientTimeout(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("HTTP request did not complete within timeout")
 	}
+}
+
+// A body cut off by http.MaxBytesHandler is the client's mistake: 413, with a
+// message that does not echo the reader's error.
+func TestServeMux_BodyOverMaxBytes(t *testing.T) {
+	hdr := NewHandler()
+	testdatav1.RegisterEchoServiceServer(hdr, &echoServer{})
+	h := http.MaxBytesHandler(hdr, 1024)
+
+	for _, contentType := range []string{JSONContentType, ProtoContentType} {
+		t.Run(contentType, func(t *testing.T) {
+			body, err := proto.Marshal(&testdatav1.EchoRequest{Message: strings.Repeat("a", 4096)})
+			require.NoError(t, err)
+			if contentType == JSONContentType {
+				body = []byte(`{"message":"` + strings.Repeat("a", 4096) + `"}`)
+			}
+			httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo", bytes.NewReader(body))
+			httpReq.Header.Set(HeaderContentType, contentType)
+			rec := httptest.NewRecorder()
+			h.ServeHTTP(rec, httpReq)
+
+			assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+			assert.Equal(t, JSONContentType, rec.Header().Get(HeaderContentType))
+			assert.NotContains(t, rec.Body.String(), "http: request body too large")
+		})
+	}
+
+	// A client that asks for connect errors gets the 413 too, not an empty 200.
+	t.Run("with the vproto hook and connect errors asked for", func(t *testing.T) {
+		ib, err := i18nx.New()
+		require.NoError(t, err)
+		vhdr := NewHandler(WithWriteErrorHook(NewVProtoWriteErrorHook(ib)))
+		testdatav1.RegisterEchoServiceServer(vhdr, &echoServer{})
+		httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo",
+			strings.NewReader(`{"message":"`+strings.Repeat("a", 4096)+`"}`))
+		httpReq.Header.Set(HeaderContentType, JSONContentType)
+		httpReq.Header.Set(statusx.HeaderEnsureConnectError, "true")
+		rec := httptest.NewRecorder()
+		http.MaxBytesHandler(vhdr, 1024).ServeHTTP(rec, httpReq)
+		assert.Equal(t, http.StatusRequestEntityTooLarge, rec.Code)
+		assert.Contains(t, rec.Body.String(), "resource_exhausted")
+	})
+
+	t.Run("under the limit", func(t *testing.T) {
+		body, err := proto.Marshal(&testdatav1.EchoRequest{Message: "hi"})
+		require.NoError(t, err)
+		httpReq := httptest.NewRequest(http.MethodPost, "/testdata.v1.EchoService/Echo", bytes.NewReader(body))
+		httpReq.Header.Set(HeaderContentType, ProtoContentType)
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httpReq)
+		assert.Equal(t, http.StatusOK, rec.Code)
+	})
 }
