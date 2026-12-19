@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "cropperjs": "^1.6.2",
-    "vue": "^3.5.42"
+    "vue": "^3.5.46"
   },
   "devDependencies": {
     "@tsconfig/node20": "^20.1.5",
@@ -34,7 +34,6 @@
       "@vue/compiler-dom": "3.5.42",
       "@vue/compiler-ssr": "3.5.42",
       "@vue/server-renderer": "3.5.42",
-      "@vue/shared": "3.5.42",
       "@babel/core": "7.29.6",
       "browserslist": "4.28.7",
       "postcss": "8.5.23",
@@ -42,7 +41,8 @@
       "picomatch": "4.0.4",
       "nanoid@<3.3.18": "3.3.18",
       "nanoid@>=4 <5.1.16": "5.1.16",
-      "shell-quote": "1.11.0"
+      "shell-quote": "1.11.0",
+      "@vue/shared@3": "3.5.47"
     }
   },
   "packageManager": "pnpm@10.16.1"
