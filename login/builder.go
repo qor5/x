@@ -702,12 +702,30 @@ func (b *Builder) findUserByID(id string) (user interface{}, err error) {
 		First(m).
 		Error
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
-			return nil, ErrUserNotFound
-		}
-		return nil, err
+		return nil, userLookupErr(err)
 	}
 	return m, nil
+}
+
+// userLookupErr turns the error of a user lookup into ErrUserNotFound when no
+// user can match: either there is no such record, or the database refused the
+// value itself. The latter is client input that no stored row can hold: a
+// null character or invalid UTF-8 in a text value (SQLSTATE 22021), a
+// non-numeric value for a numeric column (22P02) or a number out of its range
+// (22003). The SQLSTATE is read through the method that pgx and lib/pq errors
+// both have, so no driver is imported.
+func userLookupErr(err error) error {
+	if errors.Is(err, gorm.ErrRecordNotFound) {
+		return ErrUserNotFound
+	}
+	var se interface{ SQLState() string }
+	if errors.As(err, &se) {
+		switch se.SQLState() {
+		case "22021", "22P02", "22003":
+			return ErrUserNotFound
+		}
+	}
+	return err
 }
 
 // completeUserAuthCallback is for url "/auth/{provider}/callback"
@@ -876,7 +894,7 @@ func (b *Builder) newOAuthSessionClaims(ouser goth.User, userID string) UserClai
 func (b *Builder) authUserPass(account string, password string) (user interface{}, err error) {
 	user, err = b.userModel.(UserPasser).FindUser(b.db, b.newUserObject(), account)
 	if err != nil {
-		if err == gorm.ErrRecordNotFound {
+		if userLookupErr(err) == ErrUserNotFound {
 			// spend the same time as a real password check to avoid
 			// leaking account existence through response timing
 			runDummyPasswordCompare(password)
@@ -1283,8 +1301,8 @@ func (b *Builder) sendResetPasswordLink(w http.ResponseWriter, r *http.Request) 
 
 	u, err := b.userModel.(UserPasser).FindUser(b.db, b.newUserObject(), account)
 	if err != nil {
-		if errors.Is(err, gorm.ErrRecordNotFound) {
-			http.Redirect(w, r, fmt.Sprintf("%s?a=%s", b.resetPasswordLinkSentPageURL, account), http.StatusFound)
+		if userLookupErr(err) == ErrUserNotFound {
+			http.Redirect(w, r, MustSetQuery(b.resetPasswordLinkSentPageURL, "a", account), http.StatusFound)
 			return
 		}
 		panic(err)
@@ -1354,7 +1372,7 @@ func (b *Builder) sendResetPasswordLink(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 
-	http.Redirect(w, r, fmt.Sprintf("%s?a=%s", b.resetPasswordLinkSentPageURL, account), http.StatusFound)
+	http.Redirect(w, r, MustSetQuery(b.resetPasswordLinkSentPageURL, "a", account), http.StatusFound)
 	return
 }
 
@@ -1369,7 +1387,7 @@ func (b *Builder) doResetPassword(w http.ResponseWriter, r *http.Request) {
 	passcode := r.FormValue("otp")
 	doTOTP := r.URL.Query().Get("totp") == "1"
 
-	failRedirectURL := fmt.Sprintf("%s?id=%s&token=%s", b.resetPasswordPageURL, userID, token)
+	failRedirectURL := MustSetQuery(b.resetPasswordPageURL, "id", userID, "token", token)
 	if doTOTP {
 		failRedirectURL = MustSetQuery(failRedirectURL, "totp", "1")
 	}
