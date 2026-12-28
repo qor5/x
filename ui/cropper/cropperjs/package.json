@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "cropperjs": "^1.6.2",
-    "vue": "^3.5.42"
+    "vue": "^3.5.48"
   },
   "devDependencies": {
     "@tsconfig/node20": "^20.1.5",
@@ -30,11 +30,11 @@
       "esbuild": "0.25.0",
       "brace-expansion": "2.1.7",
       "minimatch": "9.0.9",
-      "@vue/compiler-core": "3.5.42",
-      "@vue/compiler-dom": "3.5.42",
-      "@vue/compiler-ssr": "3.5.42",
-      "@vue/server-renderer": "3.5.42",
-      "@vue/shared": "3.5.42",
+      "@vue/compiler-core": "3.5.48",
+      "@vue/compiler-dom": "3.5.48",
+      "@vue/compiler-ssr": "3.5.48",
+      "@vue/server-renderer": "3.5.48",
+      "@vue/shared": "3.5.48",
       "@babel/core": "7.29.6",
       "browserslist": "4.28.7",
       "postcss": "8.5.23",
