@@ -66,6 +66,32 @@ func (b *Builder) isPublicStaticPath(p string, staticFileRe *regexp.Regexp) bool
 	return false
 }
 
+// isAnonymousRoute reports whether p is one of the login routes that must be
+// reachable without a session. It follows the same switches as Mount and
+// MountAPI: a route that is not mounted has no handler, so letting an
+// anonymous request through would hand it to the application with no user.
+// The switches are read per request because the middleware may be built
+// before the builder is fully configured.
+func (b *Builder) isAnonymousRoute(p string) bool {
+	if b.userPassEnabled {
+		switch p {
+		case b.passwordLoginURL, b.resetPasswordURL, b.resetPasswordPageURL:
+			return true
+		case b.forgetPasswordPageURL, b.sendResetPasswordLinkURL, b.resetPasswordLinkSentPageURL:
+			return !b.noForgetPasswordLink
+		case b.validateTOTPURL:
+			return b.totpEnabled
+		}
+	}
+	if b.oauthEnabled {
+		switch p {
+		case b.oauthBeginURL, b.oauthCallbackURL, b.oauthCallbackCompleteURL:
+			return true
+		}
+	}
+	return false
+}
+
 func (b *Builder) Middleware(cfgs ...MiddlewareConfig) func(next http.Handler) http.Handler {
 	mustLogin := true
 	autoRedirectToHomePage := true
@@ -78,19 +104,6 @@ func (b *Builder) Middleware(cfgs ...MiddlewareConfig) func(next http.Handler) h
 		}
 	}
 
-	whiteList := map[string]struct{}{
-		b.oauthBeginURL:                {},
-		b.oauthCallbackURL:             {},
-		b.oauthCallbackCompleteURL:     {},
-		b.passwordLoginURL:             {},
-		b.forgetPasswordPageURL:        {},
-		b.sendResetPasswordLinkURL:     {},
-		b.resetPasswordLinkSentPageURL: {},
-		b.resetPasswordURL:             {},
-		b.resetPasswordPageURL:         {},
-		b.validateTOTPURL:              {},
-	}
-
 	staticFileRe := regexp.MustCompile(`\.(css|js|gif|jpg|jpeg|png|ico|svg|ttf|eot|woff|woff2|js\.map)$`)
 
 	return func(next http.Handler) http.Handler {
@@ -99,7 +112,7 @@ func (b *Builder) Middleware(cfgs ...MiddlewareConfig) func(next http.Handler) h
 				next.ServeHTTP(w, r)
 				return
 			}
-			if _, ok := whiteList[r.URL.Path]; ok {
+			if b.isAnonymousRoute(r.URL.Path) {
 				next.ServeHTTP(w, r)
 				return
 			}
